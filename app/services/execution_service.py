@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 
+from agents.reporter_agent import ReporterAgent
 from app.core.logging_config import configure_logging
 
 try:
@@ -56,6 +57,21 @@ class ExecutionService:
             except Exception as exc:  # pragma: no cover - environment-dependent
                 payload.update({"status": "completed", "summary": f"Appium unavailable, saved fallback report: {exc}"})
 
+        # The `script` string passed in here is a single ad-hoc snippet (from
+        # /generate) and can't be run standalone via pytest - it depends on the
+        # real conftest.py/base_page.py/pages/ layout. Real execution instead runs
+        # the actual generated suite under artifacts/appium_scripts via the
+        # Reporter Agent, producing a genuine pytest HTML report with real
+        # pass/fail counts. Best-effort: if no scripts exist yet or pytest-html
+        # isn't installed, this silently no-ops and the connectivity summary above
+        # still stands.
+        try:
+            reporter = ReporterAgent()
+            real_report_html = reporter.run(open_browser=False)
+            payload["real_report_html"] = str(real_report_html)
+        except Exception as exc:  # pragma: no cover - environment-dependent
+            self.logger.info("Reporter Agent did not run a real suite: %s", exc)
+
         report_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         html_content = f"""<!DOCTYPE html>
 <html lang=\"en\">
@@ -76,9 +92,12 @@ class ExecutionService:
 </html>"""
         html_path.write_text(html_content, encoding="utf-8")
         self.logger.info("Wrote execution report for %s at %s and %s", app_name, report_path, html_path)
-        return {
+        result = {
             "status": payload["status"],
             "report_path": str(report_path),
             "html_report_path": str(html_path),
             "summary": payload["summary"],
         }
+        if "real_report_html" in payload:
+            result["real_report_html"] = payload["real_report_html"]
+        return result

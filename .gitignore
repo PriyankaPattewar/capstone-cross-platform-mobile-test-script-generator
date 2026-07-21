@@ -10,3 +10,5 @@ artifacts/reports/*.json
 artifacts/reports/*.html
 artifacts/logs/
 reports/*.json
+artifacts/test_execution_reports/
+artifacts/healing_repository.db
