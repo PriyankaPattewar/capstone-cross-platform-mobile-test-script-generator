@@ -5,17 +5,85 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  PYTHON_VERSION: "3.12"
+
 jobs:
-  test:
+  code-quality:
+    name: Code Quality Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install lint tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install flake8 black isort
+      - name: Run Black (formatting check)
+        run: black --check .
+        continue-on-error: true
+      - name: Run isort (import sorting check)
+        run: isort --check-only .
+        continue-on-error: true
+      - name: Run Flake8 (linting)
+        run: flake8 . --count --max-line-length=120 --statistics
+        continue-on-error: true
+
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest pytest-cov
-      - name: Run tests
-        run: pytest -q --cov=app --cov-report=xml
+          pip install -r requirements.txt pytest-cov
+      - name: Create test environment file
+        run: |
+          cat > .env << EOF
+          VISION_AGENT_PROVIDER=mock
+          TESTCASE_AGENT_PROVIDER=mock
+          APPIUM_AGENT_PROVIDER=mock
+          LOCATOR_AGENT_PROVIDER=mock
+          OPENAI_API_KEY=mock_key_for_ci
+          SELF_HEALING_ENABLED=false
+          EOF
+      - name: Run tests with coverage
+        run: pytest tests/ --ignore=artifacts -v --cov=. --cov-report=xml --cov-report=term-missing
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: coverage.xml
+
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install scanners
+        run: |
+          python -m pip install --upgrade pip
+          pip install safety bandit
+      - name: Run Safety (dependency vulnerability check)
+        run: safety check --json
+        continue-on-error: true
+      - name: Run Bandit (security linter)
+        run: bandit -r agents/ services/ utils/ app/ -f json -o bandit-report.json
+        continue-on-error: true
+      - name: Upload security report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-report
+          path: bandit-report.json
